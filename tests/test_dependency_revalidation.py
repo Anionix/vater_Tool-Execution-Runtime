@@ -26,11 +26,14 @@ def test_the_required_checks_are_every_run_step_of_the_release_verification_exce
     commands = [step["command"] for step in required.required_commands()]
     steps = required.run_steps(RELEASE)
     assert len(steps) == len(re.findall(r"^\s*run:", RELEASE, flags=re.M))
-    # Only installs, and the jobs with their own hash-locked sets or toolchains, are left out.
+    # Only installs, the jobs with their own hash-locked sets or toolchains, and the job that publishes
+    # (it writes the tag and the GitHub Release) are left out.
     independent = {"release-artifacts", "formal-rust", "optional-prototypes"}
     assert required.INDEPENDENT_OF_RUNTIME_DEPENDENCIES == independent
+    assert required.PUBLISHING == {"publish-release"}
     assert commands == [step["command"] for step in steps if "pip install" not in step["command"]
-                        and step["job"] not in independent]
+                        and step["job"] not in independent | required.PUBLISHING]
+    assert not any("publish_release.py" in command or re.search(r"(?:^|&& )gh ", command) for command in commands)
     assert len(commands) >= 25
     phases = [step["command"] for step in steps if step["job"] not in independent
               and re.fullmatch(r"python scripts/verify_phase\.py [a-z_]+(?: --completed-only)?", step["command"])]

@@ -30,6 +30,9 @@ WORKFLOW = ROOT / ".github" / "workflows" / "python-verification.yml"
 # packages, so a new runtime set first needs a regenerated optional lock); a runtime candidate
 # changes none of them directly.
 INDEPENDENT_OF_RUNTIME_DEPENDENCIES = frozenset({"release-artifacts", "formal-rust", "optional-prototypes"})
+# Jobs that publish rather than check: publish-release writes the tag and the GitHub Release on pushes
+# to main and must never run from here.
+PUBLISHING = frozenset({"publish-release"})
 
 
 def run_steps(text: str) -> list[dict]:
@@ -61,7 +64,7 @@ def run_steps(text: str) -> list[dict]:
 def required_commands(workflow: Path = WORKFLOW) -> list[dict]:
     return [step for step in run_steps(workflow.read_text(encoding="utf-8"))
             if not re.search(r"\bpip install\b", step["command"])
-            and step["job"] not in INDEPENDENT_OF_RUNTIME_DEPENDENCIES]
+            and step["job"] not in INDEPENDENT_OF_RUNTIME_DEPENDENCIES | PUBLISHING]
 
 
 def with_interpreter(command: str, python: str = sys.executable) -> str:

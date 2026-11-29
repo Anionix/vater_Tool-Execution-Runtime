@@ -4,11 +4,11 @@
 
 ## リリース
 
-2026-11-28 の main（`903c771`）の CI で、すべての検証ジョブとセキュリティ検査が通り、公開判定が初期公開と拡張公開の両方を許可して、成果物（`extended-release`）が保存された。記録は [evidence/release/release-903c771.json](../evidence/release/release-903c771.json)、手順は [runbooks/release.md](runbooks/release.md) にある。残りは人が決めて行う。
+公開は自動で行う。main への push で公開判定が拡張公開を許可すると、`publish-release` ジョブが成果物を自身のマニフェストとコミットに照合し、その版のタグがまだなければタグ `v<版>` と GitHub Release を作る。既存のタグは動かさない。0.11.0 はこの仕組みで公開する。手順は [runbooks/release.md](runbooks/release.md)、自動化前の `903c771` のビルドの記録は [evidence/release/release-903c771.json](../evidence/release/release-903c771.json) にある。
 
-- **版**：成果物の版はこれまでのビルドと同じ 0.11.0。変える場合は承認の記録（`config/local_tool.json`、`evidence/formal/SHA256SUMS`）の更新と、関係するゲートの再検証が要る。
-- **タグと GitHub Release**：ワークフローのトークンは読み取り専用で、自動では作らない。作る前に、ダウンロードした成果物を `python scripts/verify_release_download.py` で記録と照合する。
-- **保存期限**：CI の成果物は 2027-02-26 に消える。残す場合はそれまでに GitHub Release などへ添付する（記録のハッシュ値はリポジトリに残る）。
+- **版**：成果物の版はこれまでのビルドと同じ 0.11.0。版を上げると、マージ後の main で新しい版が公開される。版を変えるには承認の記録（`config/local_tool.json`、`evidence/formal/SHA256SUMS`）の更新と、関係するゲートの再検証が要るため、利用者が決める。
+- **書込み権限**：`publish-release` ジョブだけがリポジトリへの書込み権限（`contents: write`）を持つ。利用者の承認を受けて付け、権限の履歴（`docs/permission_history.jsonl`）に記録した。
+- **ゲートの付け直し**：ワークフローなど、ゲートが結び付いているファイルを変えたら `python scripts/evidence_freshness.py --refresh-stale-gates` で付け直す。古いゲートが残ると公開判定が公開を止める。
 
 ## 人による確認が必要なもの
 
@@ -24,4 +24,5 @@ WebAssembly 隔離、追加通信規格、WebMCP、WebGPU は試作と計測ま�
 
 - 段階ごとの証拠に対応する試験は `python scripts/verify_phase.py <段階>` で再実行できる。複数の項目が同じ試験を使う場合、実行は一度で済む。
 - 保存時点のファイルと報告書の検査値は `python scripts/verify_phase.py <段階> --snapshot` で照合できる。
-- 証拠の鮮度は `python scripts/evidence_freshness.py` で一覧でき、段階の証拠は `--refresh-gate <段階>` で試験を再実行して結び直す（失敗した場合は記録を変えない）。
+- 証拠の鮮度は `python scripts/evidence_freshness.py` で一覧でき、段階の証拠は `--refresh-gate <段階>` で試験を再実行して結び直す（失敗した場合は記録を変えない）。古くなった段階の証拠をまとめて結び直すには `--refresh-stale-gates` を使う。
+- CI は全試験を `optional-prototypes` ジョブで一度実行する（以前はどのジョブも実行しない試験があった）。

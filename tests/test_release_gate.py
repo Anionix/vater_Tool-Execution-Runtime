@@ -68,7 +68,11 @@ def test_the_release_job_publishes_only_after_the_gate_and_every_verification_jo
     job = re.split(r"\n  (?=[A-Za-z0-9_-]+:\n)", WORKFLOW.split("  release-artifacts:\n", 1)[1], maxsplit=1)[0]
     jobs = set(re.findall(r"^  ([A-Za-z0-9_-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M))
     needs = set(re.search(r"needs: \[([^\]]+)\]", job).group(1).replace(" ", "").split(","))
-    assert needs == jobs - {"release-artifacts"}
+    blocks = dict(re.findall(r"\n  ([A-Za-z0-9_-]+):\n(.*?)(?=\n  [A-Za-z0-9_-]+:\n|\Z)",
+                             "\n" + WORKFLOW.split("\njobs:\n", 1)[1], flags=re.S))
+    after = {name for name, block in blocks.items() if "\n    needs: release-artifacts\n" in "\n" + block}
+    assert set(blocks) == jobs and after == {"publish-release"}  # the one job after the release publishes it
+    assert needs == jobs - {"release-artifacts"} - after
     gate = job.index("python scripts/release_gate.py --output release-gate.json")
     assert gate < job.index("release_manifest.py") < job.index("name: release-artifacts")
     publish = job.split("- name: Keep the artifacts and their manifest", 1)[1].split("- name:", 1)[0]

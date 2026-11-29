@@ -137,3 +137,35 @@ def test_records_bound_by_git_blob_ids_are_checked_too(project):
     assert freshness.freshness(blob_record, project)["changed"] == ["src/a.py"]
     assert freshness.git_blob(ROOT / "pyproject.toml") == __import__("subprocess").run(
         ["git", "hash-object", "pyproject.toml"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+
+
+def rerun(phase, root):
+    def passing(phase, report, root):
+        report.write_text("<testsuite tests='1' failures='0'/>\n")
+        return 0
+    return freshness.refresh_gate(phase, root, runner=passing, files=lambda phase, root: set())
+
+
+def test_every_stale_gate_is_refreshed_and_one_bound_to_another_waits_for_it(project):
+    (project / "src" / "b.py").write_text("B = 1\n")
+    outer = {"task_id": "gate.outer.completed", "source_sha256": {
+        "src/b.py": digest(project / "src" / "b.py"),
+        "evidence/gates/demo.json": digest(project / "evidence" / "gates" / "demo.json")}}
+    (project / "evidence" / "gates" / "outer.json").write_text(json.dumps(outer))
+    (project / "src" / "a.py").write_text("A = 2\n")  # demo is stale
+    (project / "src" / "b.py").write_text("B = 2\n")  # so is outer, which also binds demo's record
+    order = []
+    refreshed = freshness.refresh_stale_gates(project, refresh=lambda phase, root: order.append(phase) or rerun(phase, root))
+    assert order == ["demo", "outer"] and [row["state"] for row in refreshed] == ["fresh", "fresh"]
+    assert {freshness.freshness(path, project)["state"] for path in (project / "evidence/gates").glob("*.json")} == {"fresh"}
+    assert freshness.refresh_stale_gates(project, refresh=lambda phase, root: pytest.fail(phase)) == []
+
+
+def test_a_stale_scope_gate_is_left_to_its_own_rebuild_and_nothing_changes(project):
+    (project / "evidence" / "gates" / "scope.json").write_text(json.dumps(
+        {"task_id": "gate.scope.completed", "source_sha256": {"src/a.py": digest(project / "src" / "a.py")}}))
+    (project / "src" / "a.py").write_text("A = 2\n")  # demo and scope are both stale
+    before = {path: path.read_bytes() for path in (project / "evidence/gates").iterdir()}
+    with pytest.raises(RuntimeError, match="rebuild_scope_gate.py"):
+        freshness.refresh_stale_gates(project, refresh=rerun)
+    assert {path: path.read_bytes() for path in (project / "evidence/gates").iterdir()} == before
