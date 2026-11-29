@@ -4,6 +4,7 @@
   python scripts/evidence_freshness.py                             # classify every evidence record
   python scripts/evidence_freshness.py --require-fresh evidence/gates/testing.json ...
   python scripts/evidence_freshness.py --refresh-gate testing      # rerun live, then rebind
+  python scripts/evidence_freshness.py --refresh-stale-gates       # every stale gate, in binding order
 
 Each task and gate record carries source_sha256 (the files its tests checked)
 and, for gates, the SHA-256 of its archived report. A record whose files or
@@ -100,12 +101,48 @@ def refresh_gate(phase: str, root: Path = ROOT, runner=run_phase, files=phase_fi
     return freshness(path, root)
 
 
+# Gates whose records are rebuilt by a command of their own, not by rerunning their phase.
+REBUILT_ELSEWHERE = {"scope": "python scripts/rebuild_scope_gate.py (--rechecked for wording a person re-read)"}
+
+
+def refresh_stale_gates(root: Path = ROOT, refresh=refresh_gate) -> list[dict]:
+    """Refresh every stale gate; one bound to another stale gate's record waits until that one is refreshed."""
+    gates = root / "evidence" / "gates"
+    refreshed: list[dict] = []
+    for _ in range(len(list(gates.glob("*.json"))) + 1):
+        stale = {path.stem: path for path in sorted(gates.glob("*.json")) if freshness(path, root)["state"] == "stale"}
+        if not stale:
+            return refreshed
+        elsewhere = sorted(set(stale) & set(REBUILT_ELSEWHERE))
+        if elsewhere:
+            raise RuntimeError("; ".join(f"the {name} gate is stale and is rebuilt by {REBUILT_ELSEWHERE[name]}"
+                                         for name in elsewhere))
+        waiting = {name for name, path in stale.items()
+                   if {f"evidence/gates/{other}.json" for other in stale if other != name}
+                   & set(json.loads(path.read_text(encoding="utf-8")).get("source_sha256") or {})}
+        ready = sorted(set(stale) - waiting)
+        if not ready:
+            raise RuntimeError("the stale gates bind each other's records: " + ", ".join(sorted(stale)))
+        for name in ready:
+            refreshed.append(refresh(name, root))
+    raise RuntimeError("gates are still stale after refreshing every one")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--require-fresh", nargs="+", type=Path)
     mode.add_argument("--refresh-gate")
+    mode.add_argument("--refresh-stale-gates", action="store_true",
+                      help="rerun and rebind every stale gate, gates bound to other gates' records last")
     args = parser.parse_args(argv)
+    if args.refresh_stale_gates:
+        try:
+            print(json.dumps(refresh_stale_gates(), indent=1))
+        except RuntimeError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        return 0
     if args.refresh_gate:
         try:
             print(json.dumps(refresh_gate(args.refresh_gate), indent=1))

@@ -168,12 +168,20 @@ jobs:
         run: python scripts/verify_phase.py optional_webmcp --junitxml optional-webmcp.xml
       - name: Verify all WebGPU tasks
         run: python scripts/verify_phase.py optional_webgpu --junitxml optional-webgpu.xml
+      # Every test once, here because only this job holds every dependency and the browser: the
+      # other jobs run chosen files and phase cases, which left some tests out of CI entirely.
+      - name: Run every test in the repository
+        run: python -m pytest -q -o addopts= -p no:cacheprovider --junitxml=full-suite.xml tests
+      - name: Require every test to execute and pass
+        run: python scripts/check_test_report.py full-suite.xml --minimum 1810
       - name: Keep the optional phase reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: optional-prototypes
-          path: optional-*.xml
+          path: |
+            optional-*.xml
+            full-suite.xml
           if-no-files-found: warn
           retention-days: 90
 
@@ -181,6 +189,8 @@ jobs:
     # task.operations.006 / 008 / 009: artifacts are built and kept only after every verification
     # job (including the safety tests) and every security check of the release gate has passed.
     needs: [offline-contracts, durable-state, dependency-vulnerabilities, formal-rust, optional-prototypes, official-mcp]
+    outputs:
+      extended: ${{ steps.decision.outputs.extended }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -224,6 +234,18 @@ jobs:
             release-decision.json
           if-no-files-found: error
           retention-days: 90
+      # What publish-release would do with these files, checked on every pull request: it reads the
+      # tags with this job's read-only token and creates nothing.
+      - name: Check what publishing this release would do
+        if: steps.decision.outputs.extended == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          mkdir -p "$RUNNER_TEMP/extended-release" &&
+          cp -r dist release-manifest.json release-decision.json "$RUNNER_TEMP/extended-release/" &&
+          python scripts/publish_release.py "$RUNNER_TEMP/extended-release" --dry-run
+          --commit "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: Keep the release gate report and decision
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -234,6 +256,42 @@ jobs:
             release-decision.json
           if-no-files-found: warn
           retention-days: 90
+
+  publish-release:
+    # Release automation: a push to main whose extended release was allowed is published as the tag
+    # v<version> and a GitHub Release, with exactly the files release-artifacts built and hashed.
+    # The only job with write access: it never runs for pull requests, refuses a download that does
+    # not match its own manifest and commit, and never moves or reuses an existing tag.
+    needs: release-artifacts
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-artifacts.outputs.extended == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Download the extended release this run built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          --name extended-release --dir "$RUNNER_TEMP/extended-release"
+      - name: Publish it as its version's tag and GitHub Release unless that tag exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/publish_release.py "$RUNNER_TEMP/extended-release"
+          --commit "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   official-mcp:
     runs-on: ubuntu-latest
