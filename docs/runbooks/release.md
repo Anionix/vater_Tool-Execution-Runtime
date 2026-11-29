@@ -1,13 +1,15 @@
 # Runbook: release a build (task.operations.006 / 009 / 017)
 
-CI builds every release and decides whether it may be published; tagging and
-publishing are left to a person, because the workflow token is read-only.
-Recorded releases: [903c771](../../evidence/release/release-903c771.json).
+CI builds every release, decides whether it may be published and publishes it:
+nobody tags or uploads by hand. Published releases are on the repository's
+Releases page. The 903c771 build, from before publishing was automated, is
+recorded in [evidence/release/release-903c771.json](../../evidence/release/release-903c771.json).
 
 ## 1. What each push to main does
 
 The `release-artifacts` job of `.github/workflows/python-verification.yml`
-starts only after every verification job has passed, and then:
+starts only after every verification job has passed, including
+`optional-prototypes`, which runs the whole test suite. Then:
 
 1. `scripts/release_gate.py` stops it on any failed security check: static
    policy, permission history, secret audit, and the saved and live
@@ -20,64 +22,73 @@ starts only after every verification job has passed, and then:
    extended release (5 more) only while every gate's evidence is bound to the
    current files. Only an allowed extended release is kept as
    `extended-release` (`dist/`, `release-manifest.json`, `release-decision.json`).
+4. `scripts/publish_release.py --dry-run` shows what publishing would do. On a
+   pull request, nothing more happens.
 
-Workflow artifacts are deleted after 90 days.
+On a push to main whose extended release was allowed, the `publish-release` job
+then:
 
-## 2. Record the release
+1. downloads that run's `extended-release` artifact;
+2. refuses it unless it matches its own manifest and the pushed commit: exactly
+   the listed files with their SHA-256 and size, build A, and a decision
+   allowing both releases;
+3. if the version in the artifact names has no tag yet, creates the tag
+   `v<version>` at the pushed commit and a GitHub Release with both artifacts,
+   `release-manifest.json` and `release-decision.json`, with the SHA-256 values
+   in its notes, then checks the Release's assets;
+4. if the tag exists, publishes nothing: a tag is never moved or reused.
 
-Choose a push run on main whose jobs all passed and whose decision allowed the
-release. Record it as `evidence/release/release-<short commit>.json`, as for
-903c771: the JSON that the gate, manifest and decision steps printed (from the
-job log), the run, job and artifact identifiers, the SHA-256 of each artifact
-zip (printed by its upload step) and the expiry date.
-`tests/test_release_record.py` checks the 903c771 record; adapt it for a new
-one. The hashes stay in the repository after the artifacts expire.
+It is the only job with write access (`contents: write`, `actions: read`), as
+recorded in `docs/permission_history.jsonl`. Workflow artifacts are deleted
+after 90 days; the Release keeps the files.
 
-## 3. Download and check
+## 2. A new version
 
-Download `extended-release` from the run's summary page (Artifacts), then:
+Every merge to main builds a release, but only a version without a tag is
+published. Every build so far is 0.11.0: `pyproject.toml`, the artifact names
+and the version the MCP server reports (`server_mcp.py`). Changing the version
+is the owner's decision: `server_mcp.py` is pinned by the approval records
+(`config/local_tool.json`, `evidence/formal/SHA256SUMS`), which change only on
+the owner's explicit instruction, and every gate bound to `server_mcp.py` or
+`pyproject.toml` must be verified again (section 5). After that change merges,
+the next run on main publishes the new version.
+
+## 3. Check a download
+
+From a Release, put the two files under `dist/` next to
+`release-manifest.json` and `release-decision.json`, then:
+
+```bash
+python scripts/verify_release_download.py DIRECTORY --commit COMMIT
+```
+
+`COMMIT` is the commit the Release's tag points to. A workflow artifact that
+is recorded in the repository is checked against its record, zip or unpacked:
 
 ```bash
 python scripts/verify_release_download.py extended-release.zip --record evidence/release/release-903c771.json
 ```
 
-It passes only if the zip has the recorded SHA-256, the manifest names the
-recorded commit, source tree and artifacts, the decision allows both releases,
-and every file in `dist/` has the recorded SHA-256 and size. It reads the files
-only; nothing in the download is installed or run. Do not publish a download it
-rejects.
+Both read the files only; nothing in the download is installed or run.
 
-## 4. The version
+## 4. If publishing fails
 
-Every build so far is 0.11.0: `pyproject.toml`, the artifact names and the
-version the MCP server reports (`server_mcp.py`). Builds of different commits
-therefore share file names, and a release is identified by its commit and the
-recorded SHA-256 values. Changing the version is the owner's decision:
-`server_mcp.py` is pinned by the approval records (`config/local_tool.json`,
-`evidence/formal/SHA256SUMS`), which change only on the owner's explicit
-instruction, and every gate record bound to `server_mcp.py` or `pyproject.toml`
-must be verified again (`python scripts/evidence_freshness.py` lists the stale
-ones) before a run can allow the release.
+The `publish-release` job fails, and publishes nothing more, when the download
+does not match, the tags cannot be read, or the Release lacks an asset; its log
+says which. A Release left incomplete is deleted together with its tag (on the
+Releases page), and then the job is rerun.
 
-## 5. Tag and publish (a person)
+## 5. After changing a bound file
 
-With push rights, tag the recorded commit, for example:
+Gate records bind the files their tests checked, this workflow among them, and
+the release decision refuses the release while any gate is stale. After such a
+change, rerun and rebind every stale gate in one step:
 
 ```bash
-git tag -a v0.11.0 903c77146fd68a58e107bb2fb2135755eef65cf2 -m "verified-execution-prototype 0.11.0"
+python scripts/evidence_freshness.py --refresh-stale-gates
 ```
 
-```bash
-git push origin v0.11.0
-```
-
-Then create a GitHub Release from the tag (Releases → Draft a new release) and
-attach the two files of `dist/` and `release-manifest.json` from the checked
-download, with their SHA-256 values in the notes. With the GitHub CLI, from the
-unpacked download:
-
-```bash
-gh release create v0.11.0 dist/*.whl dist/*.tar.gz release-manifest.json --verify-tag --title "0.11.0 (903c771)" --notes "SHA-256 values: evidence/release/release-903c771.json"
-```
+A gate bound to another stale gate's record is refreshed after that one. The
+scope gate has its own rebuild (`python scripts/rebuild_scope_gate.py`).
 
 Uploading to a package index such as PyPI is outside this repository's gates.
