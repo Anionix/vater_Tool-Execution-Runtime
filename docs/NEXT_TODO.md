@@ -2,6 +2,14 @@
 
 作業台帳（[backlog/tasks.jsonl](../backlog/tasks.jsonl)）の351件は、任意段階を含めてすべて正式完了（`python backlog/validate_tasks.py` で集計）。残っているのは台帳の外の判断と確認で、どれも人が行う。
 
+## リリース
+
+2026-11-28 の main（`903c771`）の CI で、すべての検証ジョブとセキュリティ検査が通り、公開判定が初期公開と拡張公開の両方を許可して、成果物（`extended-release`）が保存された。記録は [evidence/release/release-903c771.json](../evidence/release/release-903c771.json)、手順は [runbooks/release.md](runbooks/release.md) にある。残りは人が決めて行う。
+
+- **版**：成果物の版はこれまでのビルドと同じ 0.11.0。変える場合は承認の記録（`config/local_tool.json`、`evidence/formal/SHA256SUMS`）の更新と、関係するゲートの再検証が要る。
+- **タグと GitHub Release**：ワークフローのトークンは読み取り専用で、自動では作らない。作る前に、ダウンロードした成果物を `python scripts/verify_release_download.py` で記録と照合する。
+- **保存期限**：CI の成果物は 2027-02-26 に消える。残す場合はそれまでに GitHub Release などへ添付する（記録のハッシュ値はリポジトリに残る）。
+
 ## 人による確認が必要なもの
 
 - 「目的と境界」の段階の証拠（[evidence/gates/scope.json](../evidence/gates/scope.json)）は、README を人が確認し直したうえで2026-11-28に作り直した。18件の作業の合格条件を現在のファイルに照らす試験（`tests/test_scope_reconciliation.py`）がすべて通り、`python scripts/release_decision.py` は初期公開と拡張公開の両方を許可する。README か範囲の契約（`docs/SCOPE_CONTRACT.md`）が再び変わったら、人が文面を確認してから `python scripts/rebuild_scope_gate.py --rechecked README.md`（確認したファイルごとに指定）で作り直す。確認の指定がなければ作り直しは拒否される。
